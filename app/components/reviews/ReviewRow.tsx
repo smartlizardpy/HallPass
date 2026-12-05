@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { Review } from "../../lib/reviews/store";
 import { REPORT_REASONS } from "../../lib/reviews/config";
@@ -25,6 +25,11 @@ function readerLang(): string | null {
   }
   return null;
 }
+
+/** `navigator.languages` has no change event we care about mid-visit. */
+const noSubscription = () => () => {};
+/** No `navigator` on the server, so no offer — and the client hydrates to match. */
+const serverLang = (): string | null => null;
 
 /** A human language name for a code (`es` → "Spanish"), in the reader's own locale. */
 function languageName(code: string): string {
@@ -116,11 +121,18 @@ export function ReviewRow({
   const [result, setResult] = useState<ReportResult | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Translation is fetched once, lazily, and then toggled locally. `target` is
-  // computed a single time on the client; when it is null we never render the
-  // control. `native` means the review is already in the reader's language, so the
-  // offer is replaced by a quiet note rather than a toggle to an identical string.
-  const [target] = useState<string | null>(() => readerLang());
+  // Translation is fetched once, lazily, and then toggled locally. `target` is the
+  // reader's language; when it is null we never render the control. `native` means
+  // the review is already in the reader's language, so the offer is replaced by a
+  // quiet note rather than a toggle to an identical string.
+  //
+  // `target` MUST be null on the server AND during hydration. It used to be a
+  // `useState` initialiser, which ran `readerLang()` on the server (no `navigator`
+  // → null, control absent) and again on the client (→ "en", control present), so
+  // the first client render disagreed with the server HTML — React error #418 on
+  // every page with reviews. The server snapshot below keeps hydration identical;
+  // the client snapshot takes over straight after.
+  const target = useSyncExternalStore(noSubscription, readerLang, serverLang);
   const [translation, setTranslation] = useState<string | null>(null);
   const [source, setSource] = useState("");
   const [showTranslated, setShowTranslated] = useState(false);
@@ -421,8 +433,11 @@ export function ReviewRow({
 }
 
 /**
- * Fixed locale so the server and client agree — the same reason
- * `formatMonthYear` on the account page pins `en-US`.
+ * Fixed locale AND time zone so the server and client agree — the same reason
+ * `formatMonthYear` on the account page pins `en-US`. The locale alone was not
+ * enough: the server formats in UTC and the browser in the reader's zone, so a
+ * review posted late in the evening UTC rendered as the next day east of
+ * Greenwich and failed hydration.
  */
 function formatDate(iso: string): string {
   const date = new Date(iso);
@@ -431,5 +446,6 @@ function formatDate(iso: string): string {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   });
 }
