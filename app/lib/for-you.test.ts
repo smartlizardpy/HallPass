@@ -204,3 +204,37 @@ describe("quality in the ranking", () => {
   });
 });
 
+describe("rankForYou with trending scores", () => {
+  // Two unrelated games the taste says nothing about, so only the prior differs.
+  const at = (r: { order: string[] }, s: string) => r.order.indexOf(s);
+
+  it("uses the trending score instead of the all-time count when it has one", () => {
+    const base = shooterFan();
+    const byPlays = rankForYou(input({ ...base, playCounts: { "farm-clicker": 100_000, "kart-rush": 0 } }))!;
+    expect(at(byPlays, "farm-clicker")).toBeLessThan(at(byPlays, "kart-rush"));
+
+    const byTrending = rankForYou(
+      input({
+        ...base,
+        playCounts: { "farm-clicker": 100_000, "kart-rush": 0 },
+        trending: { "farm-clicker": 0, "kart-rush": 1 },
+      }),
+    )!;
+    expect(at(byTrending, "kart-rush")).toBeLessThan(at(byTrending, "farm-clicker"));
+  });
+
+  it("falls back to play counts when the map is empty", () => {
+    const base = { ...shooterFan(), playCounts: { "farm-clicker": 100_000 } };
+    expect(rankForYou(input({ ...base, trending: {} }))).toEqual(rankForYou(input(base)));
+  });
+
+  it("cannot lift an unrelated game over the player's own taste", () => {
+    const r = rankForYou(input({ ...shooterFan(), trending: { "farm-clicker": 1 } }))!;
+    for (const shooter of SHOOTERS) expect(at(r, shooter)).toBeLessThan(at(r, "farm-clicker"));
+  });
+
+  it("still returns every game", () => {
+    const r = rankForYou(input({ ...shooterFan(), trending: { "kart-rush": 0.9 } }))!;
+    expect([...r.order].sort()).toEqual(CATALOGUE.map((g) => g.slug).sort());
+  });
+});

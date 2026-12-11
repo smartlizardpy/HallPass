@@ -3,6 +3,7 @@ import { Arcade } from "./components/Arcade";
 import { SiteJsonLd } from "./components/SiteJsonLd";
 import { resolveCategories, resolveGames } from "./lib/games-store";
 import { getGamePlayCounts } from "./lib/stats";
+import { getTrendingScores } from "./lib/discovery/signals";
 import { ChampionshipHomeCard } from "./components/championship/HomeCard";
 import { championshipEnabled } from "./lib/championship/config";
 import { FRIGHT_FEST_2026 } from "./lib/championship/fright-fest-2026";
@@ -43,16 +44,26 @@ export const metadata: Metadata = {
 };
 
 export default async function Home() {
-  const [games, categories, playCounts] = await Promise.all([
+  // `trending` is cached for a day under its own tag and expired only when the
+  // featured-game engine publishes (see `discovery/signals.ts`), so reading it
+  // does not shorten this page's regeneration interval.
+  const [games, categories, playCounts, trending] = await Promise.all([
     resolveGames(),
     resolveCategories(),
     getGamePlayCounts(),
+    getTrendingScores(),
   ]);
   return (
     <>
       <SiteJsonLd />
       <h1 className="sr-only">Unblocked Games — Play Free Online at HALLPASS</h1>
-      <Arcade games={games} categories={categories} playCounts={playCounts} eventBoard={EVENT_BOARD} />
+      <Arcade
+        games={games}
+        categories={categories}
+        playCounts={playCounts}
+        trendingScores={trending}
+        eventBoard={EVENT_BOARD}
+      />
     </>
   );
 }

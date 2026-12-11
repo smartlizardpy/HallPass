@@ -6,6 +6,7 @@ import type { Game } from "../lib/games";
 import { acquireOverlayLock } from "../lib/overlay-lock";
 import { recordPlayServerSide, recordRecentPlay } from "../lib/personalization";
 import { recordPlayTotal } from "../lib/play-beacon";
+import { takePlaySource } from "../lib/play-source";
 import { recordPlay as recordStreakPlay } from "../lib/streak/store";
 import { ChampionshipRunToast } from "./championship/RunToast";
 
@@ -184,6 +185,11 @@ export function PlayerOverlay({
       game_slug: slug,
       game_title: title,
       game_category: categoryName,
+      // "featured" when the homepage banner led here, else "organic". The
+      // featured-game engine scores organic plays only, so the game it features
+      // cannot keep itself featured on the plays the banner hands it
+      // (`app/lib/play-source.ts`, `app/lib/discovery/`).
+      entry_source: takePlaySource(slug),
     });
     // The permanent per-game total, same definition of a play as `game_started`.
     recordPlayTotal(slug);

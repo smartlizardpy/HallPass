@@ -21,6 +21,12 @@ vi.mock("@/app/lib/games-store", () => ({
   setFeaturedGame: async () => void h.calls.push("feature"),
   setGameNew: async () => void h.calls.push("new"),
 }));
+vi.mock("@/app/lib/discovery", () => ({
+  discoveryStore: {
+    setState: async (state: { slug: string; source: string; pinnedUntil: Date | null }) =>
+      void h.calls.push(`pin:${state.source}:${state.pinnedUntil === null ? "forever" : "timed"}`),
+  },
+}));
 vi.mock("@/app/lib/notifications/copy", () => ({ gameDropCopy: () => ({}) }));
 vi.mock("@/app/lib/notifications/deliver", () => ({
   notifyEveryone: async () => void h.calls.push("notify"),
@@ -50,9 +56,21 @@ describe("curation and staged games", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("still features a public game", async () => {
+  it("still features a public game, pinning it first", async () => {
     h.staged = false;
-    await expect(setFeaturedAction(form({ slug: "g" }))).rejects.toThrow(/ok=/);
-    expect(h.calls).toEqual(["feature"]);
+    await expect(setFeaturedAction(form({ slug: "g", pin: "24h" }))).rejects.toThrow(/ok=/);
+    expect(h.calls).toEqual(["pin:manual:timed", "feature"]);
+  });
+
+  it("pins with no end when asked to", async () => {
+    h.staged = false;
+    await expect(setFeaturedAction(form({ slug: "g", pin: "forever" }))).rejects.toThrow(/ok=/);
+    expect(h.calls).toEqual(["pin:manual:forever", "feature"]);
+  });
+
+  it("refuses a pin period that is not offered, and changes nothing", async () => {
+    h.staged = false;
+    await expect(setFeaturedAction(form({ slug: "g", pin: "1y" }))).rejects.toThrow(/error=/);
+    expect(h.calls).toEqual([]);
   });
 });

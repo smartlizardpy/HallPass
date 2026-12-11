@@ -15,11 +15,15 @@
  * The rows carry `defaultChecked` on the current holder so the form is correct
  * with JavaScript disabled too: without the filter you still get the same radio
  * list the old page rendered.
+ *
+ * The form also posts `pin`, how long the pick holds against the featured-game
+ * engine; see `setFeaturedAction`.
  */
 
 import { useMemo, useState } from "react";
 import { CoverImage } from "@/app/components/CoverImage";
 import type { Game } from "@/app/lib/games";
+import { DEFAULT_PIN, PIN_OPTIONS } from "@/app/lib/discovery/pins";
 import { setFeaturedAction } from "../actions";
 
 /** The serializable slice of a game this picker needs. */
@@ -88,12 +92,35 @@ export function FeaturedPicker({ games }: { games: PickerGame[] }) {
         </ul>
       )}
 
-      <button
-        type="submit"
-        className="rounded-full bg-brand px-5 py-2 text-sm font-extrabold text-white hover:bg-brand-600"
-      >
-        Set featured
-      </button>
+      {/* Every pick here is a pin: the featured-game engine leaves it alone
+          until the pin ends, then takes it over (`app/lib/discovery/pins.ts`). */}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm text-foreground-2">
+          Keep it featured for
+          <select
+            name="pin"
+            defaultValue={DEFAULT_PIN}
+            className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-brand/30"
+          >
+            {PIN_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="submit"
+          className="rounded-full bg-brand px-5 py-2 text-sm font-extrabold text-white hover:bg-brand-600"
+        >
+          Set featured
+        </button>
+      </div>
+      <p className="text-xs text-muted">
+        The featured game is otherwise chosen automatically every hour from what players
+        are playing. When the pin ends, it goes back to automatic. See Discovery for the
+        scores.
+      </p>
     </form>
   );
 }

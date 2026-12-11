@@ -30,6 +30,8 @@ import {
   setFeaturedGame,
   setGameNew,
 } from "@/app/lib/games-store";
+import { discoveryStore } from "@/app/lib/discovery";
+import { pinEnd } from "@/app/lib/discovery/pins";
 import { gameDropCopy } from "@/app/lib/notifications/copy";
 import { notifyEveryone } from "@/app/lib/notifications/deliver";
 
@@ -60,9 +62,17 @@ function revalidateCuration(slug: string): void {
  * demotes the previous holder so only one game is ever featured), revalidate,
  * and land back with `?ok`. A write failure bounces back with `?error`, the
  * redirect issued OUTSIDE the try.
+ *
+ * A pick made here is a PIN (`app/lib/discovery/pins.ts`): the featured-game
+ * engine leaves it alone until the chosen `pin` period ends. The pin is
+ * written FIRST. If it fails nothing has changed; if the flag write then
+ * fails, the pin names a game that is not featured, which the engine ignores
+ * (`select.ts` only honours state that matches the featured game). The other
+ * order could leave a hand-picked game unpinned, for the engine to replace
+ * within the hour.
  */
 export async function setFeaturedAction(formData: FormData): Promise<void> {
-  await requireRole("admin");
+  const { email } = await requireRole("admin");
 
   const slug = String(formData.get("slug") ?? "").trim();
   if (!slug || !isKnownSlug(slug)) redirect(target("error", "Unknown game."));
@@ -72,9 +82,12 @@ export async function setFeaturedAction(formData: FormData): Promise<void> {
   if (await isStagedSlug(slug)) {
     redirect(target("error", "That game is staged — publish it before featuring it."));
   }
+  const pinnedUntil = pinEnd(formData.get("pin"), new Date());
+  if (pinnedUntil === undefined) redirect(target("error", "Choose how long to keep it featured."));
 
   let saveFailed = false;
   try {
+    await discoveryStore.setState({ slug, source: "manual", pinnedUntil, setBy: email });
     await setFeaturedGame(slug);
   } catch {
     saveFailed = true;
