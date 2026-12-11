@@ -1,0 +1,69 @@
+name: Featured game
+
+# Runs the featured-game engine on the live site once an hour. All the judgement
+# lives in `app/lib/discovery/` and runs ON THE DEPLOYMENT (see
+# `scripts/run-discovery.mjs`, which is deliberately thin).
+#
+# WHY A CRON: Vercel runs code when somebody asks, and nobody asks a scoring job.
+# Same reasoning as `alerts.yml`, and the same secret, so nothing new needs
+# provisioning.
+#
+# TIMING IS BEST-EFFORT. GitHub queues scheduled runs and can drop them under
+# load. That does not matter here: the engine keeps a game featured for at least
+# twelve hours and needs a 20% better challenger to switch, so a late or missing
+# run changes nothing, and a doubled one is harmless.
+
+on:
+  schedule:
+    # Hourly, at :23 rather than :00, when GitHub's scheduler is busiest.
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Measure and choose, but change nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: featured-game
+  # A run that has started writing should finish; overlapping runs are harmless.
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Choose the featured game
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HAS_ALERTS_SECRET: ${{ secrets.ALERTS_SECRET != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # No `npm ci`: the runner uses only `node:fs` and `fetch`.
+
+      - name: Explain what is missing
+        if: env.HAS_ALERTS_SECRET != 'true'
+        run: |
+          echo "::warning::ALERTS_SECRET is not set, so the featured game is not being chosen."
+          {
+            echo "### HallPass featured game — not configured"
+            echo ""
+            echo "Add \`ALERTS_SECRET\` under Settings → Secrets and variables → Actions,"
+            echo "matching \`ALERTS_SECRET\` on the Vercel deployment."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the engine
+        if: env.HAS_ALERTS_SECRET == 'true'
+        env:
+          ALERTS_SECRET: ${{ secrets.ALERTS_SECRET }}
+          HALLPASS_SITE_URL: ${{ vars.HALLPASS_SITE_URL }}
+        run: |
+          node scripts/run-discovery.mjs ${{ inputs.dry_run && '--dry-run' || '' }}
