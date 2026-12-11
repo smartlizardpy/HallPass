@@ -11,8 +11,9 @@
  * played list, and a rolling per-game play count — into a taste: how much they
  * lean towards each tag and category. Every game is then scored by how well it
  * fits that taste, with a little for newness, for being playable on this device,
- * for being popular and for the quality a super admin has rated it, and the result is re-ranked so that ten near-identical
- * games do not sit in a row.
+ * for being popular (trending this week, when the page supplies it) and for
+ * the quality a super admin has rated it, and the result is re-ranked so that
+ * ten near-identical games do not sit in a row.
  *
  * ── WHAT IT DELIBERATELY IS NOT ─────────────────────────────────────────────
  *   * NOT A FILTER. It returns an ORDER of every game it was given, never fewer.
@@ -57,6 +58,13 @@ export type ForYouInput = {
   device: DevicePlatform | null;
   /** The site-wide play counts, for the small popularity prior. */
   playCounts: Record<string, number>;
+  /**
+   * The discovery scores (`app/lib/discovery/`), slug → [0, 1]. When present
+   * they REPLACE the play counts as the popularity prior; see `W_POPULAR`.
+   * Absent or empty (a page that does not load them, or no published run yet)
+   * and the prior is the play counts, as before.
+   */
+  trending?: Record<string, number>;
   /** The start of today in ms — see the note on stability above. */
   today: number;
 };
@@ -88,6 +96,13 @@ const CATEGORY_BOOST = 1.2;
 const OWN_INTEREST = 0.6;
 const W_NEW = 0.35;
 const W_FEATURED = 0.2;
+/**
+ * The popularity prior. Fed by the discovery score when the page has one: what
+ * this school's players are into THIS WEEK, from organic plays only, is a far
+ * better guess than an all-time total that a game which peaked months ago keeps
+ * for ever. Same weight either way, so switching the source moves no game
+ * further than the old prior could; the taste terms still decide.
+ */
 const W_POPULAR = 0.25;
 const PLAYABLE_HERE = 0.3;
 /**
@@ -184,6 +199,7 @@ export function rankForYou(input: ForYouInput): ForYouResult | null {
   const maxCategory = maxOf(categoryTaste);
 
   // 3. Score every game.
+  const useTrending = Object.keys(input.trending ?? {}).length > 0;
   const maxInterest = Math.max(1e-9, ...interest.values());
   const scored = games.map((game, index) => {
     const tags = game.tags.map(norm).filter(Boolean);
@@ -196,7 +212,10 @@ export function rankForYou(input: ForYouInput): ForYouResult | null {
     let score = tagFit + CATEGORY_BOOST * categoryFit + OWN_INTEREST * own;
     if (game.isNew) score += W_NEW;
     if (game.isFeatured) score += W_FEATURED;
-    score += W_POPULAR * Math.min(1, Math.log10(1 + playsFor(game, input.playCounts)) / 3);
+    const popular = useTrending
+      ? Math.min(1, Math.max(0, input.trending?.[game.slug] ?? 0))
+      : Math.min(1, Math.log10(1 + playsFor(game, input.playCounts)) / 3);
+    score += W_POPULAR * popular;
     // A super admin's quality rating, bounded and small beside the taste terms:
     // it breaks ties between similarly relevant games, it never outranks a match.
     // An unrated game adds nothing (see `quality.ts`).

@@ -134,6 +134,7 @@ export function Arcade({
   categories,
   initialCategory = "All",
   playCounts = {},
+  trendingScores,
   eventBoard,
   board = true,
 }: {
@@ -146,6 +147,11 @@ export function Arcade({
    */
   board?: boolean;
   playCounts?: Record<string, number>;
+  /**
+   * The discovery scores, slug → [0, 1], as "for you"'s popularity prior.
+   * Only the home page loads them; without them the prior is `playCounts`.
+   */
+  trendingScores?: Record<string, number>;
   /**
    * What fills the home page's board slot, desktop and phone. The page decides
    * (the theme's `EventBoard`, or a running championship's card) so this
@@ -198,6 +204,7 @@ export function Arcade({
         category={category}
         query={query}
         playCounts={playCounts}
+        trendingScores={trendingScores}
         board={eventBoard ?? { desktop: <EventBoard />, phone: <EventBoard phone /> }}
       />
     </ArcadeShell>
@@ -213,12 +220,14 @@ function ArcadeRows({
   category,
   query,
   playCounts,
+  trendingScores,
   board,
 }: {
   games: Game[];
   category: string;
   query: string;
   playCounts: Record<string, number>;
+  trendingScores?: Record<string, number>;
   board: { desktop: ReactNode; phone: ReactNode };
 }) {
   const openGame = useOpenGame();
@@ -345,9 +354,18 @@ function ArcadeRows({
   const forYou = useMemo(
     () =>
       signedIn && forYouOn
-        ? rankForYou({ games, taste, favorites, recent, device, playCounts, today })
+        ? rankForYou({
+            games,
+            taste,
+            favorites,
+            recent,
+            device,
+            playCounts,
+            trending: trendingScores,
+            today,
+          })
         : null,
-    [signedIn, forYouOn, games, taste, favorites, recent, device, playCounts, today],
+    [signedIn, forYouOn, games, taste, favorites, recent, device, playCounts, trendingScores, today],
   );
   const forYouRank = useMemo(
     () => (forYou ? new Map(forYou.order.map((slug, i) => [slug, i] as const)) : undefined),
