@@ -21,6 +21,7 @@ import { GameCard } from "./GameCard";
 import { PlatformConfirmSheet, usePlayGuard } from "./PlatformGate";
 import { useSearchCapture } from "../lib/use-search-capture";
 import { MIN_PLAYS_SHOWN, playsFor } from "../lib/plays";
+import { markPlaySource } from "../lib/play-source";
 import { type CatalogSort, sortCatalog } from "../lib/catalog-order";
 import { rankForYou } from "../lib/for-you";
 import {
@@ -811,6 +812,9 @@ function FeaturedBanner({
       <Link
         href={`/game/${game.slug}`}
         onClick={(e) => {
+          // Before either branch: a board play from here is a banner play too.
+          // Read by PlayerOverlay when the play starts (see `play-source.ts`).
+          markPlaySource(game.slug, "featured");
           if (boardPlays) {
             e.preventDefault();
             onPlay(game.slug);

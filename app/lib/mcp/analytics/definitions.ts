@@ -85,7 +85,7 @@ export const METRIC_DEFINITIONS: readonly string[] = [
 
 /** The custom events PostHog carries, and what each one means. */
 export const POSTHOG_EVENTS: readonly { event: string; meaning: string }[] = [
-  { event: "game_started", meaning: "A game was opened. THE definition of a play. Properties: game_slug, game_category." },
+  { event: "game_started", meaning: "A game was opened. THE definition of a play. Properties: game_slug, game_category, entry_source (\"featured\" when the homepage banner led to the play, else \"organic\"; absent on events before it shipped, which count as organic)." },
   { event: "game_closed", meaning: "The player overlay was closed." },
   { event: "featured_game_opened", meaning: "The featured banner was used. Fires ALONGSIDE game_started — never count both as plays." },
   { event: "game_searched", meaning: "Debounced search. Properties: query, results (result count; absent on older events)." },
