@@ -29,6 +29,7 @@ describe("discovery store", () => {
       source: "manual",
       since: new Date("2026-12-10T00:00:00Z"),
       pinnedUntil: new Date("2026-12-12T00:00:00Z"),
+      setBy: null,
     });
     expect((await store.getState())!.pinnedUntil).toBeNull();
   });

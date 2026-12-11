@@ -52,7 +52,7 @@ export function createDiscoveryStore(sql: NeonQueryFunction<false, false>) {
     /** Who featured the current game, or `null` before the first write. */
     async getState(): Promise<FeaturedState | null> {
       const rows = await sql`
-        SELECT slug, source, since, pinned_until FROM featured_state WHERE id = 1
+        SELECT slug, source, since, pinned_until, set_by FROM featured_state WHERE id = 1
       `;
       const row = rows[0];
       if (!row) return null;
@@ -63,6 +63,7 @@ export function createDiscoveryStore(sql: NeonQueryFunction<false, false>) {
         source: row.source,
         since,
         pinnedUntil: row.source === "manual" ? toDate(row.pinned_until) : null,
+        setBy: row.set_by ? String(row.set_by) : null,
       };
     },
 

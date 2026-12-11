@@ -68,6 +68,9 @@ const ITEMS: NavItem[] = [
   { href: "/dashboard/coop", label: "Co-op" },
   { href: "/dashboard/games", label: "Games" },
   { href: "/dashboard/curation", label: "Curation" },
+  // Beside Curation: it explains (and can override) the one curation lever the
+  // engine now pulls by itself, the featured game.
+  { href: "/dashboard/discovery", label: "Discovery" },
   { href: "/dashboard/beta", label: "Beta" },
   // LAST in the main list, and deliberately not in the super-admin block below.
   // `/dashboard/users` is about other people's access and is rightly restricted;

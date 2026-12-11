@@ -49,6 +49,8 @@ export type FeaturedState = {
    * Ignored for an engine pick.
    */
   pinnedUntil: Date | null;
+  /** The dashboard user who pinned it, for the dashboard; not used to decide. */
+  setBy?: string | null;
 };
 
 export type SelectionReason =
