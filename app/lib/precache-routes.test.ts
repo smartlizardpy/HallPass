@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { isPrecacheableRoute } from "../../scripts/lib/precache-routes.mjs";
+import {
+  isPrecacheableRoute,
+  MAX_PRECACHE_URLS,
+  precacheSizeError,
+} from "../../scripts/lib/precache-routes.mjs";
 
 /**
  * Tests for the install-time precache route rule in
@@ -37,5 +41,29 @@ describe("isPrecacheableRoute", () => {
     ["/favicon.ico", "favicon"],
   ])("excludes %s (%s)", (route) => {
     expect(isPrecacheableRoute(route)).toBe(false);
+  });
+});
+
+describe("collectible card pages", () => {
+  it("are never precached (INCIDENT_2026-12-12: 127 of every install's URLs)", () => {
+    expect(isPrecacheableRoute("/collectibles/neon-fox")).toBe(false);
+  });
+
+  it("does not catch the binder or other pages that merely start alike", () => {
+    expect(isPrecacheableRoute("/collection")).toBe(true);
+  });
+});
+
+describe("precacheSizeError", () => {
+  const urls = (n: number) => Array.from({ length: n }, (_, i) => `/tag/t${i}`);
+
+  it("accepts a list at the cap", () => {
+    expect(precacheSizeError(urls(MAX_PRECACHE_URLS))).toBeNull();
+  });
+
+  it("rejects a list over the cap and says where the URLs come from", () => {
+    const err = precacheSizeError(urls(MAX_PRECACHE_URLS + 1));
+    expect(err).toContain(`${MAX_PRECACHE_URLS + 1} URLs`);
+    expect(err).toContain("/tag:");
   });
 });

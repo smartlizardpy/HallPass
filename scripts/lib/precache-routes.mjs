@@ -57,6 +57,48 @@ export function isPrecacheableRoute(route) {
     // PNG that only a crawler ever fetches, and precaching them would spend a
     // visitor's install budget (and their data) on images no visitor sees.
     /\/(?:opengraph|twitter)-image(?:-[a-z0-9]+)?$/.test(route) ||
-    route === "/favicon.ico"
+    route === "/favicon.ico" ||
+    // NO COLLECTIBLE CARD PAGE IS PRECACHED. They are static (one per catalogue
+    // card), so every one of them reached this list without anyone deciding it
+    // should: 127 pages, about a quarter of every install. INCIDENT_2026-12-12
+    // is what that costs when installs repeat — one looping iPad fetched
+    // `/collectibles/<id>` 109,459 times in 20 minutes. A card page is a share
+    // target, not somewhere a player goes offline, and one that IS visited is
+    // still kept by the worker's runtime `networkFirst` cache.
+    route.startsWith("/collectibles/")
   );
+}
+
+/**
+ * The most URLs one install may fetch. Every listed URL is downloaded by every
+ * device on every deploy (and on every reinstall — see INCIDENT_2026-12-12), so
+ * the list must not grow just because content did. At the time of writing the
+ * list is ~300 URLs; the cap leaves room for ~35 more games.
+ *
+ * Over the cap the BUILD FAILS rather than quietly shipping a bigger install:
+ * production stays on the last good deploy while someone decides what to leave
+ * out (an exclusion above, or `scripts/lib/precache-budget.mjs` for game files).
+ */
+export const MAX_PRECACHE_URLS = 450;
+
+/**
+ * Why a precache list is too big to ship, or `null` when it is fine.
+ *
+ * @param {string[]} urls the final precache list
+ * @param {number} [max]
+ * @returns {string | null}
+ */
+export function precacheSizeError(urls, max = MAX_PRECACHE_URLS) {
+  if (urls.length <= max) return null;
+  const byArea = new Map();
+  for (const url of urls) {
+    const area = url.split("/")[1] || "/";
+    byArea.set(area, (byArea.get(area) ?? 0) + 1);
+  }
+  const top = [...byArea.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([area, n]) => `/${area}: ${n}`)
+    .join(", ");
+  return `${urls.length} URLs is over the precache cap of ${max} (${top}). Exclude something in scripts/lib/precache-routes.mjs or raise MAX_PRECACHE_URLS deliberately.`;
 }
