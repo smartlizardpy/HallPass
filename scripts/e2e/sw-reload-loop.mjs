@@ -20,12 +20,19 @@
  *      worker installs and claims the page; the page must stay at ONE load.
  *      (Before the fix: two loads, every first visit.)
  *   2. ONE INSTALL, AND IT SKIPS WHAT IT SHOULD. Exactly one /sw-manifest.js
- *      fetch, no /collectibles/ page, and no /game-html/ fetched by install
- *      itself (activate's refresh, tagged `x-hp-sw: refresh`, is allowed).
+ *      fetch, no /collectibles/ page, and no /game-html/ page fetched by
+ *      install: at most two fetches each (activate's refresh, then the first
+ *      games-version refresh) where the pre-fix build made three.
  *   3. A NEW WORKER ON EVERY FETCH STILL CANNOT LOOP. /sw.js is served
- *      byte-different every time, so every update check finds a "new" worker —
- *      the reinstall-every-load condition the incident's iPad was in. The page
- *      may reload at most once in the window.
+ *      byte-different every time, so every update check finds a "new" worker.
+ *      The page may reload at most once in the window. A WEAK CHECK IN
+ *      CHROMIUM: there the second worker waits rather than claiming, so this
+ *      passes on the pre-fix build too. The incident's loop needs WebKit's
+ *      behaviour on the affected device; checks 1 and the unit tests in
+ *      `app/lib/sw-reload.test.ts` are what pin the fix.
+ *
+ * Against the pre-fix build (commit c7a59ee) the reload, collectibles and
+ * /game-html/ checks fail; against the fixed build every check passes.
  */
 
 import { join, resolve } from "node:path";
@@ -64,17 +71,25 @@ const browser = await chromium.launch({
 async function visit(ms, { newWorkerEveryFetch = false } = {}) {
   const ctx = await browser.newContext({ serviceWorkers: "allow" });
   const origin = new URL(BASE).origin;
-  const seen = { loads: 0, installs: 0, collectibles: 0, gameHtmlAtInstall: 0 };
+  const seen = { loads: 0, installs: 0, collectibles: 0, gameHtmlMaxFetches: 0 };
+  const gameHtmlFetches = new Map();
   ctx.on("request", (r) => {
     const u = new URL(r.url());
     if (u.origin !== origin) return;
     if (u.pathname === "/sw-manifest.js") seen.installs++;
     if (u.pathname.startsWith("/collectibles/") && r.serviceWorker()) seen.collectibles++;
+    // Counted per URL, not by the `x-hp-sw` header, so the check also catches
+    // the old double fetch (install, then activate's refresh) from a build that
+    // never sent the header. The game on screen is left out: its iframe really
+    // is fetched through the worker once more, by the page, on purpose.
     if (
       u.pathname.startsWith("/game-html/") &&
-      r.headers()["x-hp-sw"] === "precache"
+      !u.pathname.startsWith("/game-html/conquest/") &&
+      r.serviceWorker()
     ) {
-      seen.gameHtmlAtInstall++;
+      const n = (gameHtmlFetches.get(u.pathname) ?? 0) + 1;
+      gameHtmlFetches.set(u.pathname, n);
+      seen.gameHtmlMaxFetches = Math.max(seen.gameHtmlMaxFetches, n);
     }
   });
   if (newWorkerEveryFetch) {
@@ -109,8 +124,12 @@ try {
   check(first.collectibles === 0, "install fetches no collectible pages", {
     collectibles: first.collectibles,
   });
-  check(first.gameHtmlAtInstall === 0, "install leaves /game-html/ to activate", {
-    gameHtmlAtInstall: first.gameHtmlAtInstall,
+  // Two legitimate fetches remain per page: activate's refresh, and the first
+  // `/games-version` poll, which finds no stored version and refreshes again
+  // (deliberate — see `checkGamesVersion` in public/sw.js). Before the fix
+  // install fetched each page as well, for three.
+  check(first.gameHtmlMaxFetches <= 2, "install no longer fetches /game-html/ (≤2 per page, was 3)", {
+    gameHtmlMaxFetches: first.gameHtmlMaxFetches,
   });
 
   const churn = await visit(30_000, { newWorkerEveryFetch: true });
