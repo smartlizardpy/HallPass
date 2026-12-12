@@ -5,24 +5,31 @@ import { useEffect, useRef, useState } from "react";
 import { floatingBottom } from "../lib/bottom-chrome";
 import { CLIENT_BUILD_ID, isStaleBuild } from "../lib/build-id";
 import { syncPushSubscription } from "../lib/push/client";
+import {
+  claimSelfReload,
+  shouldReloadOnControllerChange,
+} from "../lib/sw-reload";
 
 let reloaded = false;
 
-const STALE_RELOAD_KEY = "hp:stale-reload-at";
-const STALE_RELOAD_COOLDOWN_MS = 10 * 60_000;
-
-// Reload at most once per cooldown. If the reload itself comes back stale (a
-// cached document, a worker mid-update) a second one a moment later would not
-// help and could loop, so the next attempt waits. Storage can throw or be
-// absent; with no record the reload simply goes ahead once per page load.
-function reloadIfCooldownAllows() {
+function safeStorage(kind: "localStorage" | "sessionStorage"): Storage | null {
   try {
-    const last = Number(localStorage.getItem(STALE_RELOAD_KEY) ?? 0);
-    if (Date.now() - last < STALE_RELOAD_COOLDOWN_MS) return;
-    localStorage.setItem(STALE_RELOAD_KEY, String(Date.now()));
+    return window[kind];
   } catch {
-    if (reloaded) return;
+    return null;
   }
+}
+
+// Every reload this component starts goes through here: at most once per
+// persisted cooldown, shared by both reasons (a stale build, a replaced worker),
+// and NOT AT ALL when storage cannot remember the last one. That last rule used
+// to be the opposite — "with no record the reload simply goes ahead once per
+// page load" — which is unbounded, because every reload is a new page load.
+// See `app/lib/sw-reload.ts` and INCIDENT_2026-12-12.md.
+function reloadIfCooldownAllows() {
+  if (reloaded) return;
+  const stores = [safeStorage("localStorage"), safeStorage("sessionStorage")];
+  if (!claimSelfReload(stores, Date.now())) return;
   reloaded = true;
   window.location.reload();
 }
@@ -35,6 +42,12 @@ export function PWA() {
     if (typeof window === "undefined") return;
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
+
+    // Read BEFORE `register()`: whether an older worker was already serving
+    // this page decides whether a later `controllerchange` is an UPDATE (worth
+    // a reload) or a FIRST INSTALL claiming the page (never worth one — the
+    // page is already this deploy's code). See `onControllerChange` below.
+    const hadControllerAtLoad = Boolean(navigator.serviceWorker.controller);
 
     // WHY AN EXPLICIT `update()` AND NOT JUST `register()` ABOVE.
     //
@@ -119,10 +132,14 @@ export function PWA() {
       }
     })();
 
+    // INCIDENT 2026-12-12: this used to reload on EVERY controller change. The
+    // worker always skipWaiting()s and clients.claim()s, so a first install
+    // reloaded the page too — and on a device whose registration did not
+    // survive the reload, every load was a first install: one iPad reloaded
+    // 700 times and re-downloaded the precache 862 times in 20 minutes.
     const onControllerChange = () => {
-      if (reloaded) return;
-      reloaded = true;
-      window.location.reload();
+      if (!shouldReloadOnControllerChange(hadControllerAtLoad)) return;
+      reloadIfCooldownAllows();
     };
     navigator.serviceWorker.addEventListener(
       "controllerchange",
