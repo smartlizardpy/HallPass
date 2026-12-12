@@ -15,6 +15,7 @@
     "dev:sdk": "tsup --config sdk/tsup.config.ts --watch",
     "test": "vitest run",
     "test:watch": "vitest",
+    "e2e:sw": "node scripts/e2e/sw-reload-loop.mjs",
     "sync-games": "node scripts/sync-games.mjs",
     "migrate": "node scripts/migrate.mjs",
     "backfill-media-urls": "node scripts/backfill-media-urls.mjs",
