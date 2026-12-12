@@ -209,12 +209,91 @@ async function forEachLimited(items, limit, task) {
 
 const PRECACHE_CONCURRENCY = 8;
 
+/* @pure-start installPlan */
+/**
+ * Whether this install downloads the whole precache or only the app shell,
+ * given when earlier installs on this device ran.
+ *
+ * A device that keeps reinstalling is in a loop, not keeping up with deploys —
+ * a deploy is one install, and two deploys inside ten minutes is rare. From the
+ * third install in the window on, only the shell is fetched: enough for the
+ * site to boot and show its offline pages, not ~300 documents and game files
+ * every couple of seconds. The full precache returns on the first install
+ * after the window passes.
+ *
+ * THIS IS THE SECOND LINE OF DEFENCE, NOT THE FIRST. The history lives in
+ * `hp-meta`, so it only helps where Cache Storage persists. On the device in
+ * INCIDENT_2026-12-12 the registration itself did not, and Cache Storage
+ * probably did not either; what stops THAT loop is the page no longer reloading
+ * when a first install claims it (`app/lib/sw-reload.ts`). This bounds the
+ * cost of any OTHER way a device might come to reinstall over and over.
+ */
+const INSTALL_LOOP_WINDOW_MS = 10 * 60_000;
+const INSTALL_LOOP_LIMIT = 3;
+const INSTALL_HISTORY_KEEP = 20;
+
+function installPlan(history, now) {
+  const recent = (Array.isArray(history) ? history : []).filter(
+    (t) => Number.isFinite(t) && t <= now && now - t < INSTALL_LOOP_WINDOW_MS,
+  );
+  return {
+    mode: recent.length + 1 >= INSTALL_LOOP_LIMIT ? "shell" : "full",
+    history: [...recent, now].slice(-INSTALL_HISTORY_KEEP),
+  };
+}
+
+/** The URLs a "shell" install still fetches: the site's own boot + offline pages. */
+function isShellUrl(url) {
+  return (
+    url.startsWith("/_next/static/") ||
+    url === "/" ||
+    url === "/offline" ||
+    url === "/offline/you" ||
+    url === "/offline-wifi.png" ||
+    url === "/manifest.webmanifest" ||
+    /^\/icon-[a-z0-9-]+\.png$/.test(url)
+  );
+}
+/* @pure-end */
+
+const INSTALL_HISTORY_KEY = "https://hallpass.local/__sw__/install-history";
+
+// Set by a shell-only install so the `activate` that follows skips its game
+// refresh too. Worker-global, so it is lost if the browser stops the worker
+// between the two events — then the refresh simply runs, as it always did.
+let shellInstall = false;
+
+// Records this install and says how much of the precache it should fetch.
+// Any storage failure means "full": the history is an optimisation against
+// loops, and must never be what stops a healthy device from going offline-ready.
+async function planThisInstall() {
+  try {
+    const meta = await caches.open(META_CACHE);
+    const saved = await meta.match(INSTALL_HISTORY_KEY);
+    const history = saved ? JSON.parse(await saved.text()) : [];
+    const plan = installPlan(history, Date.now());
+    await meta.put(
+      INSTALL_HISTORY_KEY,
+      new Response(JSON.stringify(plan.history), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    return plan.mode;
+  } catch {
+    return "full";
+  }
+}
+
 // ---------- install: precache everything we can. ----------
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(STATIC_CACHE);
-      await forEachLimited(PRECACHE_URLS, PRECACHE_CONCURRENCY, async (url) => {
+      const mode = await planThisInstall();
+      shellInstall = mode === "shell";
+      const urls =
+        mode === "shell" ? PRECACHE_URLS.filter(isShellUrl) : PRECACHE_URLS;
+      await forEachLimited(urls, PRECACHE_CONCURRENCY, async (url) => {
         const init = precacheRequestInit(url);
         if (!init) return;
         const res = await fetch(url, init);
@@ -240,10 +319,14 @@ self.addEventListener("activate", (event) => {
       await self.clients.claim();
     })(),
   );
-  // Fire-and-forget: don't block activation on N upstream fetches.
-  event.waitUntil(
-    refreshAllGameHtml().catch(() => {}),
-  );
+  // Fire-and-forget: don't block activation on N upstream fetches. Skipped
+  // after a shell-only install — that device is reinstalling in a loop, and
+  // this is one more fetch per game per lap (see `installPlan`).
+  if (!shellInstall) {
+    event.waitUntil(
+      refreshAllGameHtml().catch(() => {}),
+    );
+  }
 });
 
 /**
