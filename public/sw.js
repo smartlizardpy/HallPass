@@ -148,28 +148,78 @@ function isCacheable(res) {
 }
 /* @pure-end */
 
+/* @pure-start precacheRequestInit */
+/**
+ * How install fetches one precache URL, or `null` to leave it to `activate`.
+ *
+ * EVERY INSTALL IS PAID FOR BY EVERY DEVICE, and INCIDENT_2026-12-12 showed it
+ * can be paid hundreds of times by one: a looping iPad re-ran this install 862
+ * times in 20 minutes. So each rule here removes a request that bought nothing:
+ *
+ *   - `/game-html/<slug>/` IS SKIPPED. `activate` runs `refreshAllGameHtml()`,
+ *     which fetches every one of these anyway, caches a 200 (a Blob override)
+ *     into `hp-runtime`, and drops a stale entry on a 307. Install fetched them
+ *     first, so each was downloaded twice per install — and today every one is
+ *     a 307 that `isCacheable` refuses, so install's copy was never kept at all.
+ *     The iframe strategy finds the refreshed entry via `caches.match`, which
+ *     searches every cache.
+ *   - `/_next/static/*` USES THE HTTP CACHE. Those files are content-hashed and
+ *     served `immutable`; a file with the same name IS the same bytes, so
+ *     `cache: "reload"` only re-downloaded what the browser already held.
+ *     Everything else (documents, game files, icons) keeps `reload`, which is
+ *     what makes a precached document's `date` this install's — `pickFresher`
+ *     depends on that, and only ever compares documents.
+ *   - `x-hp-sw: precache` MARKS THE REQUEST as the worker's own, so firewall
+ *     rules and logs can tell install traffic from a person browsing.
+ */
+function precacheRequestInit(url) {
+  if (url.startsWith("/game-html/")) return null;
+  return {
+    cache: url.startsWith("/_next/static/") ? "default" : "reload",
+    credentials: "same-origin",
+    redirect: "follow",
+    headers: { "x-hp-sw": "precache" },
+  };
+}
+/* @pure-end */
+
+/* @pure-start forEachLimited */
+/**
+ * Run `task` over `items` with at most `limit` in flight, and settle when all
+ * have. A task's rejection is swallowed — precaching is best-effort, one URL
+ * failing must not fail the rest. Install used to start every fetch at once
+ * (several hundred), which is the burst a device sends the CDN on each install.
+ */
+async function forEachLimited(items, limit, task) {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      try {
+        await task(item);
+      } catch {
+        /* best-effort */
+      }
+    }
+  };
+  const n = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(Array.from({ length: n }, worker));
+}
+/* @pure-end */
+
+const PRECACHE_CONCURRENCY = 8;
+
 // ---------- install: precache everything we can. ----------
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(STATIC_CACHE);
-      await Promise.allSettled(
-        PRECACHE_URLS.map(async (url) => {
-          try {
-            const isGameHtml = url.startsWith("/game-html/");
-            const res = await fetch(url, {
-              cache: "reload",
-              credentials: "same-origin",
-              // Game-html routes 307 to /games/{slug}/index.html when Blob is
-              // missing — never cache that redirected response.
-              redirect: isGameHtml ? "manual" : "follow",
-            });
-            if (isCacheable(res)) await cache.put(url, res.clone());
-          } catch {
-            /* best-effort */
-          }
-        }),
-      );
+      await forEachLimited(PRECACHE_URLS, PRECACHE_CONCURRENCY, async (url) => {
+        const init = precacheRequestInit(url);
+        if (!init) return;
+        const res = await fetch(url, init);
+        if (isCacheable(res)) await cache.put(url, res.clone());
+      });
       await self.skipWaiting();
     })(),
   );
@@ -423,9 +473,10 @@ async function cacheFirst(req) {
  *     improved, however many successful online visits happened in between.
  *
  * `date` settles it, and the equivalence is exact rather than approximate:
- * `hp-static-<id>` is created fresh per BUILD_ID and its entries are fetched
- * with `cache: "reload"` at install, so every precache entry is stamped at THIS
- * deploy's install time. A runtime entry stamped later than that can only have
+ * `hp-static-<id>` is created fresh per BUILD_ID and its documents are fetched
+ * with `cache: "reload"` at install (see `precacheRequestInit` — only hashed
+ * `/_next/static/*` files skip that, and they are never compared here), so every
+ * precached document is stamped at THIS deploy's install time. A runtime entry stamped later than that can only have
  * been written during this deploy — which is precisely the condition the
  * precache-first rule was reaching for. An older one is a previous deploy's and
  * still loses.
@@ -685,6 +736,7 @@ async function refreshAllGameHtml() {
         cache: "no-store",
         credentials: "same-origin",
         redirect: "manual",
+        headers: { "x-hp-sw": "refresh" },
       });
       if (isCacheable(res)) {
         await cache.put(url, res.clone());
